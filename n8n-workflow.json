@@ -1,0 +1,302 @@
+{
+  "name": "LinkedIn B2B Lead Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 3
+            }
+          ]
+        }
+      },
+      "name": "Scrape Leads (Every 3h)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://openclaw:3000/api/scrape",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "queries",
+              "value": "[\"Founder SaaS USA\", \"CTO Startup\", \"Product Manager SaaS\", \"CEO Technology Company\"]"
+            },
+            {
+              "name": "pages",
+              "value": "10"
+            }
+          ]
+        }
+      },
+      "name": "OpenClaw Search & Extract",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 2,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "collection": "leads",
+        "operation": "executeQuery",
+        "query": "={\n  \"linkedinUrl\": \"{{$json[\"linkedinUrl\"]}}\"\n}"
+      },
+      "name": "MongoDB (Check Duplicate)",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "prompt": "=Is this person likely to hire a software development agency?\nProfile:\nName: {{$json[\"name\"]}}\nTitle: {{$json[\"jobTitle\"]}}\nCompany: {{$json[\"company\"]}}\n\nReturn ONLY ONE WORD: HOT, MEDIUM, or LOW",
+        "model": "gpt-4"
+      },
+      "name": "OpenAI (Qualification)",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json[\"choices\"][0][\"message\"][\"content\"]}}",
+              "operation": "in",
+              "value2": "HOT,MEDIUM"
+            }
+          ]
+        }
+      },
+      "name": "If HOT or MEDIUM",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1050, 300]
+    },
+    {
+      "parameters": {
+        "collection": "leads",
+        "operation": "insert",
+        "fields": "={\n  \"name\": \"{{$node[\"OpenClaw Search & Extract\"].json[\"name\"]}}\",\n  \"jobTitle\": \"{{$node[\"OpenClaw Search & Extract\"].json[\"jobTitle\"]}}\",\n  \"company\": \"{{$node[\"OpenClaw Search & Extract\"].json[\"company\"]}}\",\n  \"location\": \"{{$node[\"OpenClaw Search & Extract\"].json[\"location\"]}}\",\n  \"linkedinUrl\": \"{{$node[\"OpenClaw Search & Extract\"].json[\"linkedinUrl\"]}}\",\n  \"qualification\": \"{{$json[\"choices\"][0][\"message\"][\"content\"]}}\",\n  \"status\": \"NEW\"\n}"
+      },
+      "name": "MongoDB (Insert Lead)",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1,
+      "position": [1250, 200]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 6
+            }
+          ]
+        }
+      },
+      "name": "Send Connections (Every 6h)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 600]
+    },
+    {
+      "parameters": {
+        "collection": "leads",
+        "operation": "find",
+        "query": "={ \"status\": \"NEW\" }",
+        "limit": 10
+      },
+      "name": "MongoDB (Find NEW)",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1,
+      "position": [450, 600]
+    },
+    {
+      "parameters": {
+        "command": "=node /usr/src/app/openclaw-scripts/linkedin-actions.js \"{{$json[\"linkedinUrl\"]}}\" \"{{$json[\"name\"].split(' ')[0]}}\""
+      },
+      "name": "Execute OpenClaw Script",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [650, 600]
+    },
+    {
+      "parameters": {
+        "collection": "leads",
+        "operation": "update",
+        "query": "={ \"_id\": \"{{$json[\"_id\"]}}\" }",
+        "updateFields": "={ \"status\": \"REQUEST_SENT\" }"
+      },
+      "name": "MongoDB (Update REQUEST_SENT)",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1,
+      "position": [850, 600]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      },
+      "name": "Monitor Inbox & Network (Every 1h)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 900]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://openclaw:3000/api/check-network-inbox",
+        "sendBody": true
+      },
+      "name": "OpenClaw Check Networks & Inbox",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 2,
+      "position": [450, 900]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.SLACK_WEBHOOK_URL}}",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "text",
+              "value": "=New Reply from {{$json[\"name\"]}}! Check LinkedIn."
+            }
+          ]
+        }
+      },
+      "name": "Notify Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 2,
+      "position": [650, 900]
+    }
+  ],
+  "connections": {
+    "Scrape Leads (Every 3h)": {
+      "main": [
+        [
+          {
+            "node": "OpenClaw Search & Extract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenClaw Search & Extract": {
+      "main": [
+        [
+          {
+            "node": "MongoDB (Check Duplicate)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MongoDB (Check Duplicate)": {
+      "main": [
+        [
+          {
+            "node": "OpenAI (Qualification)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI (Qualification)": {
+      "main": [
+        [
+          {
+            "node": "If HOT or MEDIUM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If HOT or MEDIUM": {
+      "main": [
+        [
+          {
+            "node": "MongoDB (Insert Lead)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Connections (Every 6h)": {
+      "main": [
+        [
+          {
+            "node": "MongoDB (Find NEW)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MongoDB (Find NEW)": {
+      "main": [
+        [
+          {
+            "node": "Execute OpenClaw Script",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute OpenClaw Script": {
+      "main": [
+        [
+          {
+            "node": "MongoDB (Update REQUEST_SENT)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monitor Inbox & Network (Every 1h)": {
+      "main": [
+        [
+          {
+            "node": "OpenClaw Check Networks & Inbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenClaw Check Networks & Inbox": {
+      "main": [
+        [
+          {
+            "node": "Notify Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {}
+}
